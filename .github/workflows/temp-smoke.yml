@@ -23,12 +23,6 @@ jobs:
           Get-ChildItem C:\top, C:\top\server | Select-Object FullName
           $t = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes('C:\top\Client\system\Game.exe'))
           [regex]::Matches($t, '(?i)[a-z0-9_\-]+\.dll') | ForEach-Object Value | Sort-Object -Unique
-      - name: Remove preinstalled .NET 10
-        run: |
-          Remove-Item "$env:ProgramFiles\dotnet\shared\*\10.*" -Recurse -Force
-          Get-ChildItem "$env:ProgramFiles\dotnet\shared" -Recurse -Depth 0 -Directory | ForEach-Object { Get-ChildItem $_.FullName -Directory } | ForEach-Object FullName
-          & "$env:ProgramFiles\dotnet\dotnet.exe" --list-runtimes
-          exit 0
       - name: Prerequisites missing gives clear message
         run: |
           C:\top\local\top.ps1 setup
