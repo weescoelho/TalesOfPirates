@@ -4,9 +4,12 @@
 
 .DESCRIPTION
   top.cmd setup   verifica pré-requisitos, cria os bancos e a conta admin/admin
-  top.cmd start   sobe os servidores e abre o jogo (-NoClient não abre o jogo)
-  top.cmd stop    fecha o jogo e encerra os servidores, salvando os personagens
+  top.cmd start   liga o SQL Server e os servidores e abre o jogo (-NoClient não abre o jogo)
+  top.cmd stop    fecha o jogo, encerra os servidores salvando os personagens e desliga o SQL Server
   top.cmd status  mostra o que está rodando
+
+  O SQL Server fica com início manual: só roda entre o start e o stop. Ligar e
+  desligar o serviço pede confirmação de administrador.
 
   Pastas esperadas, lado a lado: Client, server, databases, mssql e local
   (é o resultado de extrair os dois pacotes da release na mesma pasta).
@@ -41,6 +44,44 @@ function Open-Sql {
     $connection = New-Object System.Data.SqlClient.SqlConnection 'Server=localhost;Database=master;Integrated Security=True;Connect Timeout=10'
     $connection.Open()
     $connection
+}
+
+function Invoke-Elevated([string]$Code) {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $isAdmin = ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("`$ErrorActionPreference = 'Stop'; try { $Code } catch { exit 1 }"))
+    $options = @{ FilePath = 'powershell.exe'; ArgumentList = '-NoProfile', '-EncodedCommand', $encoded; WindowStyle = 'Hidden'; Wait = $true; PassThru = $true }
+    if (-not $isAdmin) { $options.Verb = 'RunAs' }
+    try { $process = Start-Process @options }
+    catch { throw 'A permissão de administrador foi recusada.' }
+    if ($process.ExitCode -ne 0) { throw 'O Windows não conseguiu alterar o serviço do SQL Server.' }
+}
+
+function Start-SqlService {
+    $service = Get-Service MSSQLSERVER -ErrorAction SilentlyContinue
+    if (-not $service) { return }   # Test-Prerequisites explica o que falta
+    if ($service.Status -eq 'Running' -and $service.StartType -eq 'Manual') { return }
+
+    Write-Host 'Ligando o SQL Server (o Windows vai pedir permissão)...'
+    Invoke-Elevated ("Set-Service MSSQLSERVER -StartupType Manual; " +
+        "if (Get-Service SQLTELEMETRY -ErrorAction SilentlyContinue) { Set-Service SQLTELEMETRY -StartupType Manual }; " +
+        "Start-Service MSSQLSERVER")
+
+    # O serviço aparece como ligado antes de aceitar conexões.
+    $deadline = (Get-Date).AddSeconds(60)
+    while ($true) {
+        try { (Open-Sql).Dispose(); return }
+        catch { if ((Get-Date) -gt $deadline) { return } }
+        Start-Sleep -Seconds 1
+    }
+}
+
+function Stop-SqlService {
+    $running = @(Get-Service MSSQLSERVER, SQLTELEMETRY -ErrorAction SilentlyContinue | Where-Object { $_.Status -ne 'Stopped' })
+    if (-not $running) { return }
+    Write-Host 'Desligando o SQL Server (o Windows vai pedir permissão)...'
+    try { Invoke-Elevated "Get-Service MSSQLSERVER, SQLTELEMETRY -ErrorAction SilentlyContinue | Stop-Service -Force" }
+    catch { throw "Os servidores do jogo foram encerrados, mas o SQL Server continua ligado. $($_.Exception.Message)" }
 }
 
 function Invoke-Sql($Connection, [string]$Sql) {
@@ -234,10 +275,14 @@ function Stop-All {
             }
         }
     }
+    Stop-SqlService
     Write-Host 'Tudo encerrado.'
 }
 
 function Show-Status {
+    $service = Get-Service MSSQLSERVER -ErrorAction SilentlyContinue
+    $state = if (-not $service) { 'não instalado' } elseif ($service.Status -eq 'Running') { 'rodando' } else { 'parado' }
+    Write-Host ('{0,-14} {1}' -f 'SQL Server', $state)
     foreach ($item in $Servers + @{ Name = 'Jogo'; Exe = $ClientExe }) {
         $process = Get-ManagedProcess $item.Exe | Select-Object -First 1
         $state = if ($process) { "rodando (PID $($process.Id))" } else { 'parado' }
@@ -248,12 +293,14 @@ function Show-Status {
 try {
     switch ($Action) {
         'setup' {
+            Start-SqlService
             Test-Prerequisites
             Write-LocalConfig
             Initialize-Database
             Write-Host 'Pronto. Agora rode: top.cmd start' -ForegroundColor Green
         }
         'start' {
+            Start-SqlService
             Test-Prerequisites
             Start-Servers
             if (-not $NoClient -and -not (Get-ManagedProcess $ClientExe)) {
