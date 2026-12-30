@@ -59,7 +59,7 @@ jobs:
           }
           New-Item -ItemType Directory -Force dist/server/server, out | Out-Null
           Copy-Item server/GameServer dist/server/server/ -Recurse
-          Copy-Item databases, mssql dist/server/ -Recurse
+          Copy-Item databases, mssql, local dist/server/ -Recurse
           7z a -tzip out/server-${{ github.run_number }}.zip ./dist/server/*
           7z a -tzip -v1900m out/client-${{ github.run_number }}.zip ./Client
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
