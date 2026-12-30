@@ -19,10 +19,10 @@ if (-not $SqlAdmin) { $SqlAdmin = $identity.Name }
 function Test-Sql { Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\MSSQLSERVER' }
 function Test-Odbc { Test-Path 'HKLM:\SOFTWARE\ODBC\ODBCINST.INI\ODBC Driver 17 for SQL Server' }
 function Test-DirectX { Test-Path "$env:SystemRoot\System32\d3dx9_43.dll" }
-function Test-AspNet {
+function Test-DotNet([string]$Framework) {
     $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
     $exe = if ($dotnet) { $dotnet.Source } else { "$env:ProgramFiles\dotnet\dotnet.exe" }
-    (Test-Path $exe) -and [bool]((& $exe --list-runtimes) -match '^Microsoft\.AspNetCore\.App 10\.')
+    (Test-Path $exe) -and [bool]((& $exe --list-runtimes) -match "^$([regex]::Escape($Framework)) 10\.")
 }
 
 function Install-WithWinget([string]$Id) {
@@ -80,7 +80,8 @@ function Install-Sql {
 $items = @(
     @{ Name = 'SQL Server 2022 Express (instância padrão)'; Test = { Test-Sql };     Install = { Install-Sql } }
     @{ Name = 'ODBC Driver 17 for SQL Server';              Test = { Test-Odbc };    Install = { Install-WithWinget 'Microsoft.msodbcsql.17' } }
-    @{ Name = 'ASP.NET Core Runtime 10';                    Test = { Test-AspNet };  Install = { Install-WithWinget 'Microsoft.DotNet.AspNetCore.10' } }
+    @{ Name = '.NET Runtime 10';                            Test = { Test-DotNet 'Microsoft.NETCore.App' };    Install = { Install-WithWinget 'Microsoft.DotNet.Runtime.10' } }
+    @{ Name = 'ASP.NET Core Runtime 10';                    Test = { Test-DotNet 'Microsoft.AspNetCore.App' }; Install = { Install-WithWinget 'Microsoft.DotNet.AspNetCore.10' } }
     @{ Name = 'DirectX End-User Runtime';                   Test = { Test-DirectX }; Install = { Install-DirectX } }
 )
 

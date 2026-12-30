@@ -110,6 +110,10 @@ function Test-Prerequisites {
 
     $runtimes = @()
     if (Get-Command dotnet -ErrorAction SilentlyContinue) { $runtimes = @(dotnet --list-runtimes) }
+    # São dois pacotes: o do ASP.NET Core não traz o .NET Runtime.
+    if (-not ($runtimes -match '^Microsoft\.NETCore\.App 10\.')) {
+        $missing += '.NET Runtime 10. Instale com: winget install Microsoft.DotNet.Runtime.10'
+    }
     if (-not ($runtimes -match '^Microsoft\.AspNetCore\.App 10\.')) {
         $missing += 'ASP.NET Core Runtime 10. Instale com: winget install Microsoft.DotNet.AspNetCore.10'
     }
