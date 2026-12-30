@@ -19,10 +19,15 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - uses: microsoft/setup-msbuild@v2
+      # The runner also ships newer SDKs, whose F# compiler rejects --strict-indentation-
+      - name: Pin .NET 10 SDK
+        shell: pwsh
+        run: |
+          '{ "sdk": { "version": "10.0.100", "rollForward": "latestFeature" } }' | Set-Content global.json
+          dotnet --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Build C++ (client and GameServer)
-        run: msbuild sources/talesofpirates.sln /restore /m /p:Configuration=Release /p:Platform=x64
+      - uses: microsoft/setup-msbuild@v2
 
       - name: Publish .NET servers
         shell: pwsh
@@ -37,6 +42,14 @@ jobs:
             dotnet publish $p.Value -c Release -o "dist/server/server/$($p.Key)"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+
+      # Only what the release ships: CorsairsNet.Tests does not compile upstream.
+      # Libraries go first because the solution omits some of their dependencies.
+      - name: Build C++ libraries
+        run: msbuild sources/talesofpirates.sln /m /p:Configuration=Release /p:Platform=x64 "/t:Libraries\CorsairsNet;Client\freetype;Client\AudioSDL;Client\MindPower3D"
+
+      - name: Build client and GameServer
+        run: msbuild sources/talesofpirates.sln /m /p:Configuration=Release /p:Platform=x64 "/t:Client\Game;Server\GameServer"
 
       - name: Package
         shell: pwsh
