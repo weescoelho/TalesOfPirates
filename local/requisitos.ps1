@@ -9,6 +9,9 @@ $ErrorActionPreference = 'Stop'
 $SqlUrl = 'https://download.microsoft.com/download/3/8/d/38de7036-2433-4207-8eae-06e247e17b25/SQLEXPR_x64_ENU.exe'
 $SqlHash = '2E61C8BBDE6021F9026C54AD9DB4BBB1227E68761D4C00A6A50A2C70FE7AFE05'
 
+$DirectXUrl = 'https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe'
+$DirectXHash = '053F76DCBB28802E23341B6A787E3B0791C0FA5C8D4D011B1044172DBF89C73B'
+
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 # Guardado antes de elevar: é este usuário que o jogo usa para entrar no banco.
 if (-not $SqlAdmin) { $SqlAdmin = $identity.Name }
@@ -26,6 +29,31 @@ function Install-WithWinget([string]$Id) {
     winget install --id $Id --exact --source winget --silent --accept-source-agreements --accept-package-agreements
 }
 
+function Get-VerifiedFile([string]$Url, [string]$Hash) {
+    $file = Join-Path $env:TEMP (Split-Path $Url -Leaf)
+    if (-not (Test-Path $file) -or (Get-FileHash $file -Algorithm SHA256).Hash -ne $Hash) {
+        Write-Host '  Baixando da Microsoft...'
+        $ProgressPreference = 'SilentlyContinue'
+        Invoke-WebRequest $Url -OutFile $file -UseBasicParsing
+        if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $Hash) {
+            Remove-Item $file
+            throw 'O arquivo baixado veio diferente do esperado e foi descartado.'
+        }
+    }
+    $file
+}
+
+function Install-DirectX {
+    # O pacote do winget é MSIX e não instala a d3dx9_43.dll no sistema.
+    $file = Get-VerifiedFile $DirectXUrl $DirectXHash
+    $folder = Join-Path $env:TEMP 'top-directx'
+    Start-Process $file -ArgumentList '/Q', '/C', "/T:`"$folder`"" -Wait
+    $process = Start-Process (Join-Path $folder 'DXSETUP.exe') -ArgumentList '/silent' -Wait -PassThru
+    if ($process.ExitCode -ne 0) { throw "O DirectX falhou (código $($process.ExitCode))." }
+    Remove-Item $folder -Recurse -ErrorAction SilentlyContinue
+    Remove-Item $file -ErrorAction SilentlyContinue
+}
+
 function Assert-SectorSize {
     # O SQL Server não inicia em discos que informam setor maior que 4 KB (comum em alguns NVMe no Windows 11).
     $line = fsutil fsinfo sectorinfo $env:SystemDrive | Select-String 'PhysicalBytesPerSectorForAtomicity\s*:\s*(\d+)'
@@ -37,13 +65,7 @@ function Assert-SectorSize {
 
 function Install-Sql {
     Assert-SectorSize
-    $file = Join-Path $env:TEMP 'SQLEXPR_x64_ENU.exe'
-    if (-not (Test-Path $file) -or (Get-FileHash $file -Algorithm SHA256).Hash -ne $SqlHash) {
-        Write-Host '  Baixando da Microsoft...'
-        $ProgressPreference = 'SilentlyContinue'
-        Invoke-WebRequest $SqlUrl -OutFile $file -UseBasicParsing
-        if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $SqlHash) { Remove-Item $file; throw 'O instalador do SQL Server veio diferente do esperado e foi descartado.' }
-    }
+    $file = Get-VerifiedFile $SqlUrl $SqlHash
     Write-Host '  Instalando (leva alguns minutos)...'
     $arguments = '/IACCEPTSQLSERVERLICENSETERMS', '/Q', '/ACTION=Install', '/FEATURES=SQLEngine', '/INSTANCEID=MSSQLSERVER',
         '/INSTANCENAME=MSSQLSERVER', '/UPDATEENABLED=FALSE', "/SQLSYSADMINACCOUNTS=`"$SqlAdmin`""
@@ -59,7 +81,7 @@ $items = @(
     @{ Name = 'SQL Server 2022 Express (instância padrão)'; Test = { Test-Sql };     Install = { Install-Sql } }
     @{ Name = 'ODBC Driver 17 for SQL Server';              Test = { Test-Odbc };    Install = { Install-WithWinget 'Microsoft.msodbcsql.17' } }
     @{ Name = 'ASP.NET Core Runtime 10';                    Test = { Test-AspNet };  Install = { Install-WithWinget 'Microsoft.DotNet.AspNetCore.10' } }
-    @{ Name = 'DirectX End-User Runtime';                   Test = { Test-DirectX }; Install = { Install-WithWinget 'Microsoft.DirectX' } }
+    @{ Name = 'DirectX End-User Runtime';                   Test = { Test-DirectX }; Install = { Install-DirectX } }
 )
 
 $failed = $false
