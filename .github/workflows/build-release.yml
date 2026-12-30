@@ -1,0 +1,60 @@
+name: Build and Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Build C++ (client and GameServer)
+        run: msbuild sources/talesofpirates.sln /restore /m /p:Configuration=Release /p:Platform=x64
+
+      - name: Publish .NET servers
+        shell: pwsh
+        run: |
+          $projects = @{
+            AccountServer = 'sources/Dotnet/Servers/Account/Corsairs.AccountServer'
+            GateServer    = 'sources/Dotnet/Servers/Gate/Corsairs.GateServer'
+            GroupServer   = 'sources/Dotnet/Servers/Group/Corsairs.GroupServer'
+            AdminWeb      = 'sources/Dotnet/Admin/Corsairs.Admin.Web'
+          }
+          foreach ($p in $projects.GetEnumerator()) {
+            dotnet publish $p.Value -c Release -o "dist/server/server/$($p.Key)"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          foreach ($exe in 'Client/system/Game.exe', 'server/GameServer/GameServer.exe') {
+            if (-not (Test-Path $exe)) { throw "Missing $exe" }
+          }
+          New-Item -ItemType Directory -Force dist/server/server, out | Out-Null
+          Copy-Item server/GameServer dist/server/server/ -Recurse
+          Copy-Item databases, mssql dist/server/ -Recurse
+          7z a -tzip out/server-${{ github.run_number }}.zip ./dist/server/*
+          7z a -tzip -v1900m out/client-${{ github.run_number }}.zip ./Client
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Create draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('build-{0}', github.run_number) }}
+        run: |
+          gh release create $env:TAG (Get-ChildItem out).FullName --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title $env:TAG --draft --generate-notes
