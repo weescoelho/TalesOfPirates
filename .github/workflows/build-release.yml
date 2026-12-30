@@ -17,13 +17,13 @@ jobs:
 
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '10.0.1xx'
 
-      # The runner also ships newer SDKs, whose F# compiler rejects --strict-indentation-
-      - name: Pin .NET 10 SDK
+      # F# in newer SDKs (seen in 10.0.405 and 11.0.101) rejects --strict-indentation-
+      - name: Pin .NET 10.0.1xx SDK
         shell: pwsh
         run: |
-          '{ "sdk": { "version": "10.0.100", "rollForward": "latestFeature" } }' | Set-Content global.json
+          '{ "sdk": { "version": "10.0.100", "rollForward": "latestPatch" } }' | Set-Content global.json
           dotnet --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
